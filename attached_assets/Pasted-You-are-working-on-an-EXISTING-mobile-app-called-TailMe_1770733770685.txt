@@ -1,0 +1,222 @@
+You are working on an EXISTING mobile app called **TailMe** (Expo + React Native + TypeScript, Supabase backend). This is NOT a greenfield build. Your task is to **extend and refine the current app** with the updates below while preserving existing functionality, architecture, and styling conventions unless explicitly changed.
+
+The first build was successful overall, but several important upgrades are required to elevate TailMe into a more polished, social-first product.
+
+====================================================
+GLOBAL DIRECTIVES (DO NOT IGNORE)
+====================================================
+- TailMe is a **social platform for tracking and sharing betting performance**, NOT a sportsbook.
+- TailMe NEVER places bets, executes wagers, or handles funds.
+- Emphasize **social UI, credibility, and performance transparency**, not betting mechanics.
+- Default behavior should minimize manual input and maximize automatic, passive posting.
+- Preserve legal safety at all times.
+
+====================================================
+1) BRANDING UPDATE (HIGH PRIORITY)
+====================================================
+Two logos were generated previously but never wired into the app. These logos are already available as image assets.
+
+ACTION REQUIRED:
+- Use the FIRST logo as the PRIMARY TailMe brand mark.
+- Create or update `assets/branding/` and ensure:
+  - `tailme-logo-primary.png` (preferred logo) is actively used
+  - `tailme-logo-alt.png` remains available as fallback
+- Replace any temporary text-based or placeholder logos.
+
+APPLY THE PRIMARY LOGO TO:
+- Splash / loading screen
+- Auth screens
+- Top navigation header
+- Empty states (no feed, no bets yet)
+- Settings / About
+- App icon configuration (if feasible within Expo)
+
+The logo must feel native, polished, and consistent with the premium dark UI already present.
+
+====================================================
+2) REMOVE MANUAL POSTING AS THE PRIMARY FLOW
+====================================================
+Manual “Create Post / Pick” entry should NO LONGER be the main experience.
+
+### New Core Behavior
+- **Posts are created automatically when a bet is imported**.
+- Manual posting may still exist as a fallback, but must be:
+  - De-emphasized
+  - Hidden behind secondary UI (e.g., “Advanced / Manual Entry”)
+
+====================================================
+3) SPORTSBOOK CONNECTION & AUTO-POSTING (TRACKING ONLY)
+====================================================
+True sportsbook APIs are limited. Implement this in **tiers**, focusing on what is realistically possible today.
+
+### Tier 1 (MVP – REQUIRED)
+Implement a **Sportsbook Connection & Import System** that supports:
+
+A) Sportsbook Connection UI
+- Users can “connect” sportsbooks in Settings
+- Connection types:
+  - Manual Import (active)
+  - OAuth / API (stub only)
+  - Email parsing (stub only)
+- Each sportsbook connection has:
+  - Auto-post ON/OFF
+  - Default visibility (Public / Followers / Private)
+  - Default “Protected Bet” toggle
+
+B) Bet Import Methods (Tracking Only)
+Support:
+- Screenshot upload of bet slip
+- Paste bet confirmation text
+- CSV upload (template provided)
+
+After import:
+- A `bet` record is created
+- A `post` is automatically created unless `is_hidden = true`
+- The post appears in the feed like any other social post
+
+C) Protected / Hidden Bets
+Each bet must support:
+- Visibility: public / followers / private
+- `is_hidden`: if true, the bet:
+  - Does NOT appear in feeds
+  - Still counts toward private statistics
+  - Can optionally be excluded from public stats
+
+====================================================
+4) PROFILES: EXPAND STATISTICS HEAVILY (SOCIAL CREDIBILITY CORE)
+====================================================
+Profiles must feel like **track records**, not bios.
+
+### REQUIRED STATISTICS (IMPLEMENT ALL)
+At minimum, compute and display:
+
+Performance:
+- Win / Loss / Push record
+- Win rate %
+- ROI % (units-based AND dollar-based if stake known)
+- Net P&L ($)
+- Profitability % (percent of bets profitable)
+- Average odds
+- Average stake
+- Bets per week (volume)
+- Current streak
+- Longest win streak
+- Book-by-book performance
+- Sport / league breakdown
+
+Advanced (simple but valuable):
+- Consistency score (mean return / standard deviation)
+- Variance indicator (high / medium / low)
+- Hit rate by confidence level
+- Closing-line proxy (optional placeholder)
+
+### Charts (REQUIRED)
+Profiles must include:
+- Line chart: cumulative P&L over time
+- Bar chart: weekly P&L or units
+- Optional comparison: $ staked vs $ earned
+
+Use a clean React Native chart library and match the existing dark UI aesthetic.
+
+====================================================
+5) GRANULAR STAT PRIVACY (VERY IMPORTANT)
+====================================================
+Privacy must be **per-stat**, not all-or-nothing.
+
+Each user can independently toggle visibility for:
+- Win rate
+- ROI %
+- Net P&L
+- Charts
+- Volume
+- Breakdown stats
+- Average odds
+- Average stake
+
+Rules:
+- Public profile + stat OFF → stat hidden from everyone
+- Private profile → stats visible only to followers (still respecting toggles)
+- Hidden bets can be excluded from public stats but included in private totals
+
+Implement a clear **Stat Privacy Settings** screen.
+
+====================================================
+6) LIFETIME STATS FROM CONNECTED SPORTSBOOKS
+====================================================
+When a sportsbook is connected:
+
+- Allow users to import **historical / lifetime bets** via:
+  - CSV upload
+  - Bulk screenshot/text import
+- Mark these bets as:
+  - `import_source = 'lifetime_import'`
+- These bets:
+  - Populate historical charts
+  - Affect lifetime stats
+  - Can default to hidden or followers-only
+
+Do NOT require users to re-post historical bets manually.
+
+====================================================
+7) FEED & SOCIAL LAYER (REFINE, DO NOT REBUILD)
+====================================================
+Keep the existing feed, but ensure:
+- Posts are bet-backed (1 post = 1 bet)
+- Cards feel social, not transactional
+- Each card shows:
+  - User avatar + handle
+  - Bet summary
+  - Odds + book
+  - Confidence
+  - Outcome badge
+  - “Tail” button (save to Tailboard only)
+
+NO comments or DMs yet.
+
+====================================================
+8) DATA MODEL UPDATES (EXTEND EXISTING)
+====================================================
+Extend existing tables; do not delete unless required.
+
+Add / ensure:
+- `bets` table supports:
+  - stake_amount_cents
+  - profit_cents
+  - import_source
+  - is_hidden
+- `posts` reference `bet_id`
+- `stat_privacy_settings` table exists with per-stat toggles
+- `user_stats` cached table expanded with:
+  - net_pnl_cents
+  - profitability_percent
+  - avg_odds
+  - avg_stake_cents
+  - consistency_score
+  - volume metrics
+
+Ensure all stats recalc on:
+- Bet import
+- Bet settlement
+- Visibility change
+
+====================================================
+9) LEGAL & COPY (DO NOT BREAK)
+====================================================
+Every sportsbook-related surface must include:
+“TailMe provides tracking and social sharing only. TailMe does not place bets or handle funds.”
+
+Avoid language implying execution, automation of betting, or custody.
+
+====================================================
+10) DELIVERABLE
+====================================================
+- Update the existing Expo app to include all changes above
+- Reuse existing components where possible
+- Wire the primary TailMe logo into the UI (do NOT leave unused)
+- Ensure the app runs cleanly on Replit with:
+  - `npm install`
+  - `npm run start`
+- Include updated SQL migrations and seed adjustments
+- Do NOT rebuild from scratch
+
+Your goal is to **evolve TailMe from a good MVP into a polished, social-first performance network**, not a betting tool.
