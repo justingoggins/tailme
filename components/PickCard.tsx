@@ -24,6 +24,7 @@ interface PickCardProps {
   onTail?: (pickId: string, tailed: boolean) => void;
   onSportsbook?: (pick: any) => void;
   showUser?: boolean;
+  bet?: any;
 }
 
 function getMarketLabel(type: string) {
@@ -95,6 +96,7 @@ export function PickCard({
   onTail,
   onSportsbook,
   showUser = true,
+  bet,
 }: PickCardProps) {
   const c = Colors.dark;
   const stars = getConfidenceStars(pick.confidence);
@@ -127,6 +129,17 @@ export function PickCard({
                 color={c.textTertiary}
                 style={{ marginLeft: 6 }}
               />
+              {pick.isHidden && (
+                <>
+                  <Ionicons
+                    name="shield-checkmark-outline"
+                    size={12}
+                    color={c.textTertiary}
+                    style={{ marginLeft: 4 }}
+                  />
+                  <Text style={[styles.protectedLabel, { color: c.textTertiary }]}>Protected</Text>
+                </>
+              )}
             </View>
           </View>
           {stats && (
@@ -149,6 +162,16 @@ export function PickCard({
           <View style={[styles.marketBadge, { backgroundColor: c.accentDim }]}>
             <Text style={[styles.marketText, { color: c.accent }]}>{getMarketLabel(pick.marketType)}</Text>
           </View>
+          {bet && !pick.isPaper && (
+            <View style={[styles.badgeReal, { backgroundColor: `${c.accent}20` }]}>
+              <Text style={[styles.badgeRealText, { color: c.accent }]}>REAL</Text>
+            </View>
+          )}
+          {pick.isPaper && (
+            <View style={[styles.badgePaper, { backgroundColor: c.secondaryDim }]}>
+              <Text style={[styles.badgePaperText, { color: c.secondary }]}>PAPER</Text>
+            </View>
+          )}
           {isSettled && (
             <View
               style={[
@@ -177,6 +200,40 @@ export function PickCard({
             </Text>
           </View>
         </View>
+
+        {bet && (
+          <View style={[styles.betInfoRow, { borderTopColor: c.border }]}>
+            {bet.stakeAmountCents != null && (
+              <View style={styles.betInfoItem}>
+                <Text style={[styles.betInfoLabel, { color: c.textTertiary }]}>Stake</Text>
+                <Text style={[styles.betInfoValue, { color: c.text }]}>
+                  ${(bet.stakeAmountCents / 100).toFixed(2)}
+                </Text>
+              </View>
+            )}
+            {bet.profitCents != null && (
+              <View style={styles.betInfoItem}>
+                <Text style={[styles.betInfoLabel, { color: c.textTertiary }]}>P&L</Text>
+                <Text
+                  style={[
+                    styles.betInfoValue,
+                    { color: bet.profitCents >= 0 ? c.win : c.loss },
+                  ]}
+                >
+                  {bet.profitCents >= 0 ? "+" : "-"}${Math.abs(bet.profitCents / 100).toFixed(2)}
+                </Text>
+              </View>
+            )}
+            {bet.sportsbookName && (
+              <View style={styles.betInfoItem}>
+                <Text style={[styles.betInfoLabel, { color: c.textTertiary }]}>Book</Text>
+                <Text style={[styles.betInfoValue, { color: c.textSecondary }]}>
+                  {bet.sportsbookName}
+                </Text>
+              </View>
+            )}
+          </View>
+        )}
 
         <View style={styles.bottomRow}>
           <View style={styles.confidenceRow}>
@@ -363,5 +420,50 @@ const styles = StyleSheet.create({
   sportsbookBtnText: {
     fontSize: 13,
     fontFamily: "Inter_500Medium",
+  },
+  protectedLabel: {
+    fontSize: 11,
+    fontFamily: "Inter_400Regular",
+    marginLeft: 3,
+  },
+  badgeReal: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  badgeRealText: {
+    fontSize: 10,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: 0.5,
+  },
+  badgePaper: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  badgePaperText: {
+    fontSize: 10,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: 0.5,
+  },
+  betInfoRow: {
+    flexDirection: "row" as const,
+    gap: 12,
+    marginTop: 6,
+    paddingTop: 6,
+    borderTopWidth: 0.5,
+  },
+  betInfoItem: {
+    gap: 1,
+  },
+  betInfoLabel: {
+    fontSize: 10,
+    fontFamily: "Inter_400Regular",
+    textTransform: "uppercase" as const,
+    letterSpacing: 0.5,
+  },
+  betInfoValue: {
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
   },
 });
