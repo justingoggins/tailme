@@ -1,0 +1,253 @@
+Build a production-ready, social-first MOBILE APP called **TailMe** (sports picks + paper prediction tracking + social following) with a **clean, modern, premium UI** that feels like a social network first (NOT a sportsbook). Prioritize: beautiful feed experience, profile credibility, simple posting, and effortless “tail” flows. No real-money handling.
+
+PRIMARY PLATFORM: Mobile-first native-like experience. Build as:
+- **Expo + React Native + TypeScript** (primary)
+- Include a lightweight web landing page (optional) but prioritize the mobile app experience.
+
+## 0) Product North Star (do not drift)
+- TailMe is **a social platform for predictions** with receipts (performance tracking).
+- It must feel like **Twitter/Instagram for picks** (feed, profiles, follows, sharing, privacy), not a betting tool.
+- **Paper mode is default.** Any sportsbook interaction is **outbound only** via deep links; TailMe never takes custody of funds or places bets.
+
+## 1) Tech Stack (use these)
+- **Expo (React Native) + TypeScript**
+- **Expo Router** for navigation
+- **React Native Paper** or **Tamagui** (choose one) + **NativeWind (Tailwind for RN)** for styling consistency
+- **Supabase** for Auth + Postgres (recommended) OR Postgres + custom API; prefer Supabase for speed
+- If using Prisma, run it in a small Node backend (Next/Express) OR use Supabase SQL + generated types; for MVP, prefer Supabase tables + RLS policies.
+- Zod validation for forms and mutations.
+- EAS-ready configuration for builds.
+
+## 2) UI/UX Style Requirements (premium “paywalled-site” vibe, mobile)
+Make the UI look premium and minimalist:
+- **Dark mode by default** with an elegant accent gradient (subtle, not neon)
+- Large typography, generous spacing, crisp dividers, soft shadows
+- Use cards with glassy/blurred panels sparingly (hero/headers), keep feed readable
+- Smooth micro-interactions (press/scale), haptics, and skeleton loaders
+- Mobile-first “scroll feels good”
+- Emphasize social cues: avatars, handles, streak chips, win-rate chips, “tail” CTAs
+- Build a **locked/premium** marketing screen inside app (blurred previews + CTA), but the app itself is accessible after login.
+
+## 3) Exact MVP Scope (implement exactly; no extra scope)
+### A) Auth & Onboarding
+- Email + password (Supabase Auth) + optional OAuth placeholders
+- Onboarding steps:
+  1) Choose username/handle
+  2) Pick favorite sports/leagues
+  3) Follow suggested accounts (seeded “analysts”)
+  4) Choose privacy defaults (Public / Followers / Private)
+
+### B) Social Graph
+- Follow / unfollow
+- “Following” feed (primary)
+- Discover tab (secondary) with suggested users + trending picks (simple algorithm)
+
+### C) Picks (Paper-first)
+Users can post a pick with:
+- League/sport
+- Game (select from seeded schedule data initially)
+- Market type: spread / total / moneyline / prop (prop can be “text” in MVP)
+- Selection (string)
+- Odds (American integer, e.g., -110 / +125)
+- Confidence (1–5)
+- Visibility: Public / Followers / Private
+Rules:
+- Picks are editable only until **game start time**; after that they lock.
+- Default is **paper pick** (is_paper = true). Do NOT implement real money stakes.
+
+### D) Feed (Social-first)
+- Infinite scroll feed of picks from followed accounts
+- Each pick card shows: user avatar, handle, timestamp, pick summary, odds, confidence, visibility icon, and a **“Tail”** button
+- “Tail” means: save the pick to your own **Tailboard** (personal list). It does NOT place any bets.
+
+### E) Tailboard (Personal)
+- A tab showing picks you’ve tailed
+- Filters: Upcoming / Settled
+- Optional toggle: “Hide tailed picks from others” (privacy)
+
+### F) Results & Performance Tracking
+- Auto-settle picks based on game final scores (for MVP, use a simple “admin/manual settle” tool + a seeded score input screen; no external sports API required yet)
+- Track per-user stats:
+  - wins / losses / pushes
+  - win rate
+  - ROI (assume 1 unit per pick)
+  - current streak
+- Show stats on profile + small chips on pick cards
+
+### G) Sportsbook Outbound Links (Legal-safe)
+- Implement **deep link templates** per sportsbook (generic templates + placeholders)
+- On each pick card: “Bet on…” button opens a modal:
+  - Choose sportsbook
+  - Shows “This will open Sportsbook X. TailMe never places bets or handles funds.”
+  - Generate outbound URL with encoded pick details (best-effort)
+Important:
+- Do NOT auto-fill stake.
+- Do NOT auto-place bets.
+- Only outbound linking.
+
+### H) Privacy
+- Visibility on each pick (Public / Followers / Private)
+- Profiles can be Public or Private:
+  - If Private, non-followers see limited profile and no picks.
+
+### Explicitly EXCLUDE from MVP
+- Comments, DMs, group chats
+- Real-money wallet, deposits/withdrawals
+- Auto-betting, copy-trading execution
+- Paid creator subscriptions
+- External odds/game APIs (use seeded data + manual settle admin tool)
+
+## 4) Mobile Navigation (Expo Router)
+Use a bottom tab layout:
+- Feed (Following)
+- Discover
+- Post (center FAB)
+- Tailboard
+- Profile (me)
+
+Additional screens:
+- User Profile (others)
+- Settings
+- Onboarding flow
+- Sportsbook modal / sheet
+- Admin screens (hidden route gated by allowlist)
+
+## 5) Database Schema (Supabase Postgres) — implement these tables
+Use Postgres. Include indexes for feed performance.
+
+### User (profiles)
+- id (uuid, FK to auth.users)
+- username (unique)
+- displayName
+- avatarUrl
+- bio
+- isPrivate (bool)
+- favoriteSports (string[] or join table)
+- createdAt, updatedAt
+
+### Follow
+- followerId
+- followingId
+- createdAt
+Unique composite (followerId, followingId)
+
+### Sport
+- id
+- name
+
+### League
+- id
+- sportId
+- name
+
+### Game
+- id
+- leagueId
+- homeTeam
+- awayTeam
+- startTime
+- status (scheduled/live/final)
+- homeScore (int nullable)
+- awayScore (int nullable)
+- createdAt, updatedAt
+Index: leagueId, startTime
+
+### Pick
+- id
+- userId
+- gameId
+- marketType (enum)
+- selection (string)
+- oddsAmerican (int)
+- confidence (int 1–5)
+- visibility (enum: public/followers/private)
+- isPaper (bool default true)
+- lockedAt (datetime)
+- result (enum: pending/win/loss/push)
+- settledAt (datetime nullable)
+- createdAt, updatedAt
+Indexes: userId+createdAt, gameId, visibility, createdAt
+
+### Tail (tailed picks)
+- id
+- userId (who tailed)
+- pickId (original pick)
+- createdAt
+Unique composite (userId, pickId)
+
+### Sportsbook
+- id
+- name
+- slug
+- deepLinkTemplate (string)
+
+### PickLink (optional cache)
+- id
+- pickId
+- sportsbookId
+- url
+- createdAt
+Unique composite (pickId, sportsbookId)
+
+### UserStats (cached/denormalized)
+- userId (pk)
+- wins, losses, pushes
+- winRate
+- roi
+- streak
+- updatedAt
+
+## 6) Backend Logic (must implement)
+- Zod validation for all mutations
+- Feed query respects:
+  - user follows
+  - pick visibility
+  - private profiles
+- Lock picks at game start time (server-side enforced)
+- Settlement:
+  - Admin sets game score -> mark game final -> settle all pending picks on that game
+  - Settlement logic:
+    - Moneyline: selection must match winner string convention (define clearly)
+    - Spread/Total: implement basic parsing rules in MVP; if ambiguous, mark push and log for admin review
+  - Update UserStats after settlement
+- Implement Supabase RLS policies:
+  - Users can edit own profile
+  - Users can create/edit own picks before lock
+  - Picks visibility enforced in SQL (public/followers/private)
+  - Follow relationships readable by involved users
+  - Admin routes use allowlisted emails + service role key (never exposed in client)
+
+## 7) Seed Data (must include)
+- Seed 2 sports, 4 leagues
+- Seed ~30 games across next 2 weeks
+- Seed 8 “analyst” users with avatars and a few picks each (for a lively first-run experience)
+
+## 8) Components (build reusable, mobile-friendly)
+- AppShell + BottomTabs
+- PickCard (social-first card design)
+- User preview card
+- StatChips (W-L, ROI, streak)
+- TailButton (toggle + animation + haptics)
+- VisibilityBadge
+- Skeleton loaders for feed
+- SportsbookModal (legal disclaimer + outbound open)
+- FAB Post button
+
+## 9) Legal & Copy (include in UI)
+- Footer (settings/about) + sportsbook modal disclaimer:
+  - “TailMe provides information and tracking only. TailMe does not accept wagers, place bets, or handle funds.”
+- Make language “pick”, “prediction”, “tail”, “track” (avoid “wager execution” language)
+
+## 10) Quality Bar
+- Clean UI: consistent spacing, responsive, dark mode
+- No red screen errors
+- Basic tests for settlement logic (unit tests)
+- README with setup instructions, env vars, and admin allowlist
+
+## 11) Replit Execution
+- Create the full project, migrations/SQL, seed script
+- Provide `.env.example`
+- Ensure `npm run dev` starts Expo, and include EAS build notes
+- Use Replit-friendly commands and scripts
+
+Now implement the full mobile app end-to-end with this scope and aesthetic.
