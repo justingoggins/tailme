@@ -9,76 +9,36 @@ import {
   Alert,
   TextInput,
   Switch,
+  Image,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons, Feather, MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
+import * as ImagePicker from "expo-image-picker";
 import { apiRequest, getApiUrl, queryClient } from "@/lib/query-client";
 import { fetch as expoFetch } from "expo/fetch";
 import Colors from "@/constants/colors";
-
-interface ParsedBet {
-  selection: string;
-  odds: number | null;
-  stake: number | null;
-  result: "win" | "loss" | "push" | "pending";
-  raw: string;
-  error?: string;
-}
-
-function parseBetText(text: string): ParsedBet[] {
-  const lines = text.split("\n").filter((l) => l.trim().length > 0);
-  return lines.map((line) => {
-    const raw = line.trim();
-    let selection = raw;
-    let odds: number | null = null;
-    let stake: number | null = null;
-    let result: ParsedBet["result"] = "pending";
-    let error: string | undefined;
-
-    const oddsMatch = raw.match(/[,\s]([+-]\d{2,4})(?:[,\s]|$)/);
-    if (oddsMatch) {
-      odds = parseInt(oddsMatch[1], 10);
-      selection = selection.replace(oddsMatch[0], " ").trim();
-    }
-
-    const stakeMatch = raw.match(/\$(\d+(?:\.\d{1,2})?)/);
-    if (stakeMatch) {
-      stake = Math.round(parseFloat(stakeMatch[1]) * 100);
-      selection = selection.replace(stakeMatch[0], " ").trim();
-    }
-
-    const resultMatch = raw.match(/\b(win|loss|lose|push|pending)\b/i);
-    if (resultMatch) {
-      const r = resultMatch[1].toLowerCase();
-      result = r === "lose" ? "loss" : (r as ParsedBet["result"]);
-      selection = selection.replace(resultMatch[0], " ").trim();
-    }
-
-    selection = selection.replace(/,\s*$/, "").replace(/^\s*,/, "").replace(/\s+/g, " ").trim();
-
-    if (!selection) error = "Could not extract selection";
-    if (!odds) error = (error ? error + "; " : "") + "Could not extract odds";
-
-    return { selection, odds, stake, result, raw, error };
-  });
-}
 
 export default function PostScreen() {
   const c = Colors.dark;
   const insets = useSafeAreaInsets();
 
-  const [mode, setMode] = useState<"import" | "paper">("import");
-  const [importSource, setImportSource] = useState<"text_paste" | "csv" | "screenshot">("text_paste");
-  const [importText, setImportText] = useState("");
-  const [parsedBets, setParsedBets] = useState<ParsedBet[]>([]);
-  const [showPreview, setShowPreview] = useState(false);
+  const [mode, setMode] = useState<"screenshot" | "paper">("screenshot");
+
+  const [screenshotUri, setScreenshotUri] = useState<string | null>(null);
+  const [ssSelection, setSsSelection] = useState("");
+  const [ssOdds, setSsOdds] = useState("");
+  const [ssStake, setSsStake] = useState("");
+  const [ssResult, setSsResult] = useState<string>("pending");
+  const [ssMarketType, setSsMarketType] = useState<string>("moneyline");
+  const [importLoading, setImportLoading] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+
   const [visibility, setVisibility] = useState<string>("public");
   const [isHidden, setIsHidden] = useState(false);
   const [sportsbookId, setSportsbookId] = useState<string | null>(null);
   const [sportsbooks, setSportsbooks] = useState<any[]>([]);
   const [showBookPicker, setShowBookPicker] = useState(false);
-  const [importLoading, setImportLoading] = useState(false);
 
   const [sports, setSports] = useState<any[]>([]);
   const [leagues, setLeagues] = useState<any[]>([]);
@@ -139,49 +99,74 @@ export default function PostScreen() {
     } catch {}
   };
 
-  const handleParse = () => {
-    if (!importText.trim()) {
-      Alert.alert("Empty Input", "Paste or type your bet data first.");
-      return;
+  const pickImage = async (useCamera: boolean) => {
+    if (useCamera) {
+      const { status } = await ImagePicker.requestCameraPermissionsAsync();
+      if (status !== "granted") {
+        Alert.alert("Permission needed", "Camera access is required to take photos.");
+        return;
+      }
+      const result = await ImagePicker.launchCameraAsync({
+        quality: 0.8,
+        allowsEditing: false,
+      });
+      if (!result.canceled && result.assets[0]) {
+        setScreenshotUri(result.assets[0].uri);
+        setImportError(null);
+      }
+    } else {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        quality: 0.8,
+        allowsEditing: false,
+      });
+      if (!result.canceled && result.assets[0]) {
+        setScreenshotUri(result.assets[0].uri);
+        setImportError(null);
+      }
     }
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    const bets = parseBetText(importText);
-    setParsedBets(bets);
-    setShowPreview(true);
   };
 
-  const handleConfirmImport = async () => {
-    const validBets = parsedBets.filter((b) => !b.error && b.odds !== null);
-    if (validBets.length === 0) {
-      Alert.alert("No Valid Bets", "Fix parsing errors before importing.");
+  const handleScreenshotImport = async () => {
+    if (!ssSelection.trim() || !ssOdds.trim()) {
+      Alert.alert("Missing Info", "Please fill in the selection and odds.");
+      return;
+    }
+    const oddsNum = parseInt(ssOdds);
+    if (isNaN(oddsNum)) {
+      Alert.alert("Invalid Odds", "Enter valid American odds (e.g., -110 or +150).");
       return;
     }
     setImportLoading(true);
+    setImportError(null);
     try {
-      const payload = {
-        bets: validBets.map((b) => ({
-          selection: b.selection,
-          oddsAmerican: b.odds!,
-          stakeAmountCents: b.stake ?? undefined,
-          result: b.result,
-          visibility: visibility as "public" | "followers" | "private",
-          isHidden,
-          importSource: importSource as "text_paste" | "csv",
-          sportsbookId: sportsbookId ?? undefined,
-          rawImportData: b.raw,
-        })),
-        importSource: importSource as "text_paste" | "csv",
-      };
-      await apiRequest("POST", "/api/bets/import/bulk", payload);
+      const stakeCents = ssStake ? Math.round(parseFloat(ssStake) * 100) : undefined;
+      await apiRequest("POST", "/api/bets/import", {
+        selection: ssSelection.trim(),
+        oddsAmerican: oddsNum,
+        stakeAmountCents: stakeCents,
+        result: ssResult,
+        marketType: ssMarketType,
+        visibility: visibility as "public" | "followers" | "private",
+        isHidden,
+        importSource: "screenshot",
+        sportsbookId: sportsbookId ?? undefined,
+        rawImportData: screenshotUri || undefined,
+        confidence: 3,
+      });
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       queryClient.invalidateQueries({ queryKey: ["/api/feed"] });
       queryClient.invalidateQueries({ queryKey: ["/api/discover"] });
       queryClient.invalidateQueries({ queryKey: ["/api/bets"] });
-      setImportText("");
-      setParsedBets([]);
-      setShowPreview(false);
-      Alert.alert("Import Complete", `${validBets.length} bet${validBets.length > 1 ? "s" : ""} imported successfully.`);
+      setScreenshotUri(null);
+      setSsSelection("");
+      setSsOdds("");
+      setSsStake("");
+      setSsResult("pending");
+      setSsMarketType("moneyline");
+      Alert.alert("Import Complete", "Your bet has been posted!");
     } catch (e: any) {
+      setImportError(e.message || "Import failed. Please try again.");
       Alert.alert("Import Failed", e.message || "Something went wrong.");
     } finally {
       setImportLoading(false);
@@ -238,16 +223,17 @@ export default function PostScreen() {
     { value: "prop", label: "Prop" },
   ];
 
+  const resultOptions = [
+    { value: "pending", label: "Pending" },
+    { value: "win", label: "Win" },
+    { value: "loss", label: "Loss" },
+    { value: "push", label: "Push" },
+  ];
+
   const visibilities = [
     { value: "public", icon: "globe-outline" as const, label: "Public" },
     { value: "followers", icon: "people-outline" as const, label: "Followers" },
     { value: "private", icon: "lock-closed-outline" as const, label: "Private" },
-  ];
-
-  const importSources = [
-    { value: "text_paste" as const, icon: "clipboard-outline" as const, label: "Text Paste" },
-    { value: "csv" as const, icon: "document-text-outline" as const, label: "CSV" },
-    { value: "screenshot" as const, icon: "camera-outline" as const, label: "Screenshot", disabled: true },
   ];
 
   const getResultColor = (result: string) => {
@@ -259,129 +245,235 @@ export default function PostScreen() {
     }
   };
 
-  const textPlaceholder = importSource === "csv"
-    ? "Paste CSV data...\n\nColumn headers:\nselection, odds, stake, result, sport, date\n\ne.g.,\nChiefs -3.5, -110, 50, Win, NFL, 2025-01-15"
-    : "Paste your bet details...\n\nFormat:\nTeam/Selection, Odds, Stake, Result\ne.g., Chiefs -3.5, -110, $50, Win";
-
-  const renderImportMode = () => (
+  const renderScreenshotMode = () => (
     <>
-      <Text style={[styles.sectionTitle, { color: c.text }]}>Source</Text>
-      <View style={styles.chipRow}>
-        {importSources.map((s) => (
-          <Pressable
-            key={s.value}
-            style={[
-              styles.chip,
-              {
-                backgroundColor: importSource === s.value ? c.accentDim : c.surface,
-                borderColor: importSource === s.value ? c.accent : c.border,
-                opacity: s.disabled ? 0.4 : 1,
-              },
-            ]}
-            onPress={() => {
-              if (s.disabled) return;
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              setImportSource(s.value);
-              setShowPreview(false);
-              setParsedBets([]);
-            }}
-            disabled={s.disabled}
-          >
-            <Ionicons name={s.icon} size={15} color={importSource === s.value ? c.accent : c.textSecondary} />
-            <Text style={[styles.chipText, { color: importSource === s.value ? c.accent : c.text }]}>
-              {s.label}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
-
-      <View style={[styles.textAreaContainer, { backgroundColor: c.surface, borderColor: c.border }]}>
-        <TextInput
-          style={[styles.textArea, { color: c.text }]}
-          placeholder={textPlaceholder}
-          placeholderTextColor={c.textTertiary}
-          value={importText}
-          onChangeText={(t) => {
-            setImportText(t);
-            if (showPreview) {
-              setShowPreview(false);
-              setParsedBets([]);
-            }
-          }}
-          multiline
-          numberOfLines={8}
-          textAlignVertical="top"
-        />
-      </View>
-
-      <Pressable
-        style={({ pressed }) => [
-          styles.parseBtn,
-          { backgroundColor: c.accent, opacity: pressed ? 0.85 : 1 },
-        ]}
-        onPress={handleParse}
-      >
-        <Feather name="zap" size={16} color="#000" />
-        <Text style={styles.parseBtnText}>Parse & Preview</Text>
-      </Pressable>
-
-      {showPreview && parsedBets.length > 0 && (
-        <View style={styles.previewSection}>
-          <View style={styles.previewHeader}>
-            <Text style={[styles.sectionTitle, { color: c.text, marginTop: 0, marginBottom: 0 }]}>
-              Preview
-            </Text>
-            <Text style={[styles.previewCount, { color: c.textSecondary }]}>
-              {parsedBets.filter((b) => !b.error).length}/{parsedBets.length} valid
-            </Text>
-          </View>
-
-          {parsedBets.map((bet, i) => (
-            <View
-              key={i}
-              style={[
-                styles.betCard,
+      {!screenshotUri ? (
+        <>
+          <Text style={[styles.sectionTitle, { color: c.text }]}>Capture Your Bet</Text>
+          <View style={styles.captureRow}>
+            <Pressable
+              style={({ pressed }) => [
+                styles.captureCard,
                 {
-                  backgroundColor: c.card,
-                  borderColor: bet.error ? c.danger : c.border,
-                  borderLeftColor: bet.error ? c.danger : getResultColor(bet.result),
+                  backgroundColor: c.surface,
+                  borderColor: c.border,
+                  opacity: pressed ? 0.85 : 1,
                 },
               ]}
+              onPress={() => pickImage(true)}
             >
-              <View style={styles.betCardRow}>
-                <Text style={[styles.betSelection, { color: c.text }]} numberOfLines={1}>
-                  {bet.selection || "Unknown"}
-                </Text>
-                <Text style={[styles.betResult, { color: getResultColor(bet.result) }]}>
-                  {bet.result.toUpperCase()}
-                </Text>
+              <View style={[styles.captureIconWrap, { backgroundColor: c.accentDim }]}>
+                <Ionicons name="camera" size={28} color={c.accent} />
               </View>
-              <View style={styles.betCardRow}>
-                <View style={styles.betDetailChips}>
-                  {bet.odds !== null && (
-                    <View style={[styles.betDetailChip, { backgroundColor: c.surface }]}>
-                      <Text style={[styles.betDetailText, { color: c.textSecondary }]}>
-                        {bet.odds > 0 ? "+" : ""}{bet.odds}
-                      </Text>
-                    </View>
-                  )}
-                  {bet.stake !== null && (
-                    <View style={[styles.betDetailChip, { backgroundColor: c.surface }]}>
-                      <Text style={[styles.betDetailText, { color: c.textSecondary }]}>
-                        ${(bet.stake / 100).toFixed(0)}
-                      </Text>
-                    </View>
-                  )}
-                </View>
+              <Text style={[styles.captureLabel, { color: c.text }]}>Take Photo</Text>
+              <Text style={[styles.captureSub, { color: c.textTertiary }]}>Use camera</Text>
+            </Pressable>
+            <Pressable
+              style={({ pressed }) => [
+                styles.captureCard,
+                {
+                  backgroundColor: c.surface,
+                  borderColor: c.border,
+                  opacity: pressed ? 0.85 : 1,
+                },
+              ]}
+              onPress={() => pickImage(false)}
+            >
+              <View style={[styles.captureIconWrap, { backgroundColor: c.secondaryDim }]}>
+                <Ionicons name="image" size={28} color={c.secondary} />
               </View>
-              {bet.error && (
-                <View style={styles.betErrorRow}>
-                  <Ionicons name="warning-outline" size={13} color={c.danger} />
-                  <Text style={[styles.betErrorText, { color: c.danger }]}>{bet.error}</Text>
-                </View>
-              )}
+              <Text style={[styles.captureLabel, { color: c.text }]}>Upload Screenshot</Text>
+              <Text style={[styles.captureSub, { color: c.textTertiary }]}>From gallery</Text>
+            </Pressable>
+          </View>
+        </>
+      ) : (
+        <>
+          <View style={styles.previewHeader}>
+            <Text style={[styles.sectionTitle, { color: c.text, marginTop: 0, marginBottom: 0 }]}>
+              Screenshot
+            </Text>
+            <Pressable onPress={() => setScreenshotUri(null)}>
+              <Ionicons name="close-circle" size={22} color={c.textSecondary} />
+            </Pressable>
+          </View>
+          <View style={[styles.previewContainer, { borderColor: c.border }]}>
+            <Image
+              source={{ uri: screenshotUri }}
+              style={styles.previewImage}
+              resizeMode="contain"
+            />
+          </View>
+
+          <Text style={[styles.sectionTitle, { color: c.text }]}>Selection</Text>
+          <View style={[styles.inputContainer, { backgroundColor: c.surface, borderColor: c.border }]}>
+            <TextInput
+              style={[styles.input, { color: c.text }]}
+              placeholder="e.g., Chiefs -3.5"
+              placeholderTextColor={c.textTertiary}
+              value={ssSelection}
+              onChangeText={setSsSelection}
+            />
+          </View>
+
+          <Text style={[styles.sectionTitle, { color: c.text }]}>Odds (American)</Text>
+          <View style={[styles.inputContainer, { backgroundColor: c.surface, borderColor: c.border }]}>
+            <TextInput
+              style={[styles.input, { color: c.text }]}
+              placeholder="e.g., -110 or +150"
+              placeholderTextColor={c.textTertiary}
+              value={ssOdds}
+              onChangeText={setSsOdds}
+              keyboardType="numeric"
+            />
+          </View>
+
+          <Text style={[styles.sectionTitle, { color: c.text }]}>Stake ($)</Text>
+          <View style={[styles.inputContainer, { backgroundColor: c.surface, borderColor: c.border }]}>
+            <TextInput
+              style={[styles.input, { color: c.text }]}
+              placeholder="e.g., 50"
+              placeholderTextColor={c.textTertiary}
+              value={ssStake}
+              onChangeText={setSsStake}
+              keyboardType="numeric"
+            />
+          </View>
+
+          <Text style={[styles.sectionTitle, { color: c.text }]}>Result</Text>
+          <View style={styles.chipRow}>
+            {resultOptions.map((r) => (
+              <Pressable
+                key={r.value}
+                style={[
+                  styles.chip,
+                  {
+                    backgroundColor: ssResult === r.value ? (r.value === "pending" ? c.accentDim : `${getResultColor(r.value)}22`) : c.surface,
+                    borderColor: ssResult === r.value ? getResultColor(r.value) : c.border,
+                  },
+                ]}
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  setSsResult(r.value);
+                }}
+              >
+                <Text style={[styles.chipText, { color: ssResult === r.value ? getResultColor(r.value) : c.text }]}>
+                  {r.label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+
+          <Text style={[styles.sectionTitle, { color: c.text }]}>Market Type</Text>
+          <View style={styles.chipRow}>
+            {markets.map((m) => (
+              <Pressable
+                key={m.value}
+                style={[
+                  styles.chip,
+                  {
+                    backgroundColor: ssMarketType === m.value ? c.accentDim : c.surface,
+                    borderColor: ssMarketType === m.value ? c.accent : c.border,
+                  },
+                ]}
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  setSsMarketType(m.value);
+                }}
+              >
+                <Text style={[styles.chipText, { color: ssMarketType === m.value ? c.accent : c.text }]}>
+                  {m.label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+
+          <View style={[styles.optionsSection, { borderTopColor: c.border }]}>
+            <Text style={[styles.sectionTitle, { color: c.text }]}>Options</Text>
+
+            <Text style={[styles.optionLabel, { color: c.textSecondary }]}>Visibility</Text>
+            <View style={styles.chipRow}>
+              {visibilities.map((v) => (
+                <Pressable
+                  key={v.value}
+                  style={[
+                    styles.chip,
+                    {
+                      backgroundColor: visibility === v.value ? c.accentDim : c.surface,
+                      borderColor: visibility === v.value ? c.accent : c.border,
+                    },
+                  ]}
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    setVisibility(v.value);
+                  }}
+                >
+                  <Ionicons name={v.icon} size={14} color={visibility === v.value ? c.accent : c.textSecondary} />
+                  <Text style={[styles.chipText, { color: visibility === v.value ? c.accent : c.text }]}>
+                    {v.label}
+                  </Text>
+                </Pressable>
+              ))}
             </View>
-          ))}
+
+            <View style={[styles.toggleRow, { borderColor: c.border }]}>
+              <View style={styles.toggleInfo}>
+                <Ionicons name="eye-off-outline" size={18} color={c.textSecondary} />
+                <View style={styles.toggleTextCol}>
+                  <Text style={[styles.toggleLabel, { color: c.text }]}>Hidden bet</Text>
+                  <Text style={[styles.toggleSub, { color: c.textTertiary }]}>
+                    Hidden bets won't appear on your public feed or affect public stats
+                  </Text>
+                </View>
+              </View>
+              <Switch
+                value={isHidden}
+                onValueChange={setIsHidden}
+                trackColor={{ false: c.border, true: c.accentDim }}
+                thumbColor={isHidden ? c.accent : c.textTertiary}
+              />
+            </View>
+
+            {sportsbooks.length > 0 && (
+              <>
+                <Text style={[styles.optionLabel, { color: c.textSecondary, marginTop: 16 }]}>Sportsbook</Text>
+                <Pressable
+                  style={[styles.dropdownBtn, { backgroundColor: c.surface, borderColor: c.border }]}
+                  onPress={() => setShowBookPicker(!showBookPicker)}
+                >
+                  <MaterialCommunityIcons name="bookshelf" size={16} color={c.textSecondary} />
+                  <Text style={[styles.dropdownText, { color: sportsbookId ? c.text : c.textTertiary }]}>
+                    {sportsbookId
+                      ? sportsbooks.find((s) => s.id === sportsbookId)?.name ?? "Selected"
+                      : "Select sportsbook (optional)"}
+                  </Text>
+                  <Ionicons name={showBookPicker ? "chevron-up" : "chevron-down"} size={16} color={c.textSecondary} />
+                </Pressable>
+                {showBookPicker && (
+                  <View style={[styles.pickerList, { backgroundColor: c.surface, borderColor: c.border }]}>
+                    <Pressable
+                      style={[styles.pickerItem, { borderBottomColor: c.border }]}
+                      onPress={() => { setSportsbookId(null); setShowBookPicker(false); }}
+                    >
+                      <Text style={[styles.pickerItemText, { color: c.textSecondary }]}>None</Text>
+                    </Pressable>
+                    {sportsbooks.map((sb) => (
+                      <Pressable
+                        key={sb.id}
+                        style={[styles.pickerItem, { borderBottomColor: c.border }]}
+                        onPress={() => { setSportsbookId(sb.id); setShowBookPicker(false); }}
+                      >
+                        <Text style={[styles.pickerItemText, { color: sportsbookId === sb.id ? c.accent : c.text }]}>
+                          {sb.name}
+                        </Text>
+                        {sportsbookId === sb.id && <Ionicons name="checkmark" size={16} color={c.accent} />}
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
+              </>
+            )}
+          </View>
 
           <Pressable
             style={({ pressed }) => [
@@ -391,103 +483,32 @@ export default function PostScreen() {
                 opacity: pressed || importLoading ? 0.8 : 1,
               },
             ]}
-            onPress={handleConfirmImport}
+            onPress={handleScreenshotImport}
             disabled={importLoading}
           >
             <Ionicons name="checkmark-circle-outline" size={18} color="#000" />
             <Text style={styles.confirmBtnText}>
-              {importLoading ? "Importing..." : "Confirm Import"}
+              {importLoading ? "Importing..." : "Post Import"}
             </Text>
           </Pressable>
-        </View>
-      )}
 
-      <View style={[styles.optionsSection, { borderTopColor: c.border }]}>
-        <Text style={[styles.sectionTitle, { color: c.text }]}>Options</Text>
-
-        <Text style={[styles.optionLabel, { color: c.textSecondary }]}>Visibility</Text>
-        <View style={styles.chipRow}>
-          {visibilities.map((v) => (
+          {importError && (
             <Pressable
-              key={v.value}
-              style={[
-                styles.chip,
+              style={({ pressed }) => [
+                styles.retryBtn,
                 {
-                  backgroundColor: visibility === v.value ? c.accentDim : c.surface,
-                  borderColor: visibility === v.value ? c.accent : c.border,
+                  borderColor: c.warning,
+                  opacity: pressed ? 0.85 : 1,
                 },
               ]}
-              onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                setVisibility(v.value);
-              }}
+              onPress={handleScreenshotImport}
             >
-              <Ionicons name={v.icon} size={14} color={visibility === v.value ? c.accent : c.textSecondary} />
-              <Text style={[styles.chipText, { color: visibility === v.value ? c.accent : c.text }]}>
-                {v.label}
-              </Text>
+              <Ionicons name="refresh" size={18} color={c.warning} />
+              <Text style={[styles.retryBtnText, { color: c.warning }]}>Retry</Text>
             </Pressable>
-          ))}
-        </View>
-
-        <View style={[styles.toggleRow, { borderColor: c.border }]}>
-          <View style={styles.toggleInfo}>
-            <Ionicons name="eye-off-outline" size={18} color={c.textSecondary} />
-            <View style={styles.toggleTextCol}>
-              <Text style={[styles.toggleLabel, { color: c.text }]}>Hidden bet</Text>
-              <Text style={[styles.toggleSub, { color: c.textTertiary }]}>
-                Hidden bets won't appear on your public feed or affect public stats
-              </Text>
-            </View>
-          </View>
-          <Switch
-            value={isHidden}
-            onValueChange={setIsHidden}
-            trackColor={{ false: c.border, true: c.accentDim }}
-            thumbColor={isHidden ? c.accent : c.textTertiary}
-          />
-        </View>
-
-        {sportsbooks.length > 0 && (
-          <>
-            <Text style={[styles.optionLabel, { color: c.textSecondary, marginTop: 16 }]}>Sportsbook</Text>
-            <Pressable
-              style={[styles.dropdownBtn, { backgroundColor: c.surface, borderColor: c.border }]}
-              onPress={() => setShowBookPicker(!showBookPicker)}
-            >
-              <MaterialCommunityIcons name="bookshelf" size={16} color={c.textSecondary} />
-              <Text style={[styles.dropdownText, { color: sportsbookId ? c.text : c.textTertiary }]}>
-                {sportsbookId
-                  ? sportsbooks.find((s) => s.id === sportsbookId)?.name ?? "Selected"
-                  : "Select sportsbook (optional)"}
-              </Text>
-              <Ionicons name={showBookPicker ? "chevron-up" : "chevron-down"} size={16} color={c.textSecondary} />
-            </Pressable>
-            {showBookPicker && (
-              <View style={[styles.pickerList, { backgroundColor: c.surface, borderColor: c.border }]}>
-                <Pressable
-                  style={[styles.pickerItem, { borderBottomColor: c.border }]}
-                  onPress={() => { setSportsbookId(null); setShowBookPicker(false); }}
-                >
-                  <Text style={[styles.pickerItemText, { color: c.textSecondary }]}>None</Text>
-                </Pressable>
-                {sportsbooks.map((sb) => (
-                  <Pressable
-                    key={sb.id}
-                    style={[styles.pickerItem, { borderBottomColor: c.border }]}
-                    onPress={() => { setSportsbookId(sb.id); setShowBookPicker(false); }}
-                  >
-                    <Text style={[styles.pickerItemText, { color: sportsbookId === sb.id ? c.accent : c.text }]}>
-                      {sb.name}
-                    </Text>
-                    {sportsbookId === sb.id && <Ionicons name="checkmark" size={16} color={c.accent} />}
-                  </Pressable>
-                ))}
-              </View>
-            )}
-          </>
-        )}
-      </View>
+          )}
+        </>
+      )}
 
       <Text style={[styles.disclaimer, { color: c.textTertiary }]}>
         TailMe does not place bets or handle funds. All wagers are placed directly through your sportsbook.
@@ -751,16 +772,16 @@ export default function PostScreen() {
           <Pressable
             style={[
               styles.segmentBtn,
-              mode === "import" && { backgroundColor: c.accent },
+              mode === "screenshot" && { backgroundColor: c.accent },
             ]}
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              setMode("import");
+              setMode("screenshot");
             }}
           >
-            <Feather name="download" size={14} color={mode === "import" ? "#000" : c.textSecondary} />
-            <Text style={[styles.segmentText, { color: mode === "import" ? "#000" : c.textSecondary }]}>
-              Import
+            <Feather name="camera" size={14} color={mode === "screenshot" ? "#000" : c.textSecondary} />
+            <Text style={[styles.segmentText, { color: mode === "screenshot" ? "#000" : c.textSecondary }]}>
+              Screenshot
             </Text>
           </Pressable>
           <Pressable
@@ -786,7 +807,7 @@ export default function PostScreen() {
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
-        {mode === "import" ? renderImportMode() : renderPaperMode()}
+        {mode === "screenshot" ? renderScreenshotMode() : renderPaperMode()}
       </ScrollView>
     </View>
   );
@@ -834,6 +855,51 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     marginTop: 18,
   },
+  captureRow: {
+    flexDirection: "row",
+    gap: 12,
+  },
+  captureCard: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 28,
+    borderRadius: 16,
+    borderWidth: 1,
+    gap: 10,
+  },
+  captureIconWrap: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  captureLabel: {
+    fontSize: 14,
+    fontFamily: "Inter_600SemiBold",
+  },
+  captureSub: {
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+  },
+  previewHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: 18,
+    marginBottom: 10,
+  },
+  previewContainer: {
+    borderWidth: 1,
+    borderRadius: 14,
+    overflow: "hidden",
+  },
+  previewImage: {
+    width: "100%",
+    height: 200,
+    borderRadius: 14,
+  },
   chipRow: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -852,107 +918,16 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontFamily: "Inter_500Medium",
   },
-  textAreaContainer: {
+  inputContainer: {
     borderWidth: 1,
     borderRadius: 12,
-    marginTop: 16,
-    padding: 14,
-    minHeight: 170,
-  },
-  textArea: {
-    fontSize: 14,
-    fontFamily: "Inter_400Regular",
-    lineHeight: 20,
-    flex: 1,
-    minHeight: 150,
-  },
-  parseBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
+    paddingHorizontal: 14,
     height: 48,
-    borderRadius: 12,
-    marginTop: 14,
-  },
-  parseBtnText: {
-    color: "#000",
-    fontSize: 15,
-    fontFamily: "Inter_600SemiBold",
-  },
-  previewSection: {
-    marginTop: 20,
-  },
-  previewHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 12,
-  },
-  previewCount: {
-    fontSize: 13,
-    fontFamily: "Inter_500Medium",
-  },
-  betCard: {
-    borderWidth: 1,
-    borderLeftWidth: 3,
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 8,
-  },
-  betCardRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 4,
-  },
-  betSelection: {
-    fontSize: 14,
-    fontFamily: "Inter_600SemiBold",
-    flex: 1,
-    marginRight: 8,
-  },
-  betResult: {
-    fontSize: 11,
-    fontFamily: "Inter_700Bold",
-    letterSpacing: 0.5,
-  },
-  betDetailChips: {
-    flexDirection: "row",
-    gap: 6,
-  },
-  betDetailChip: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  betDetailText: {
-    fontSize: 12,
-    fontFamily: "Inter_500Medium",
-  },
-  betErrorRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    marginTop: 4,
-  },
-  betErrorText: {
-    fontSize: 12,
-    fontFamily: "Inter_400Regular",
-  },
-  confirmBtn: {
-    flexDirection: "row",
-    alignItems: "center",
     justifyContent: "center",
-    gap: 8,
-    height: 52,
-    borderRadius: 14,
-    marginTop: 12,
   },
-  confirmBtnText: {
-    color: "#000",
-    fontSize: 16,
-    fontFamily: "Inter_600SemiBold",
+  input: {
+    fontSize: 15,
+    fontFamily: "Inter_400Regular",
   },
   optionsSection: {
     marginTop: 24,
@@ -1027,6 +1002,34 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontFamily: "Inter_500Medium",
   },
+  confirmBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    height: 52,
+    borderRadius: 14,
+    marginTop: 24,
+  },
+  confirmBtnText: {
+    color: "#000",
+    fontSize: 16,
+    fontFamily: "Inter_600SemiBold",
+  },
+  retryBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    height: 48,
+    borderRadius: 12,
+    marginTop: 12,
+    borderWidth: 1.5,
+  },
+  retryBtnText: {
+    fontSize: 15,
+    fontFamily: "Inter_600SemiBold",
+  },
   disclaimer: {
     fontSize: 11,
     fontFamily: "Inter_400Regular",
@@ -1084,17 +1087,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontFamily: "Inter_600SemiBold",
     flex: 1,
-  },
-  inputContainer: {
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    height: 48,
-    justifyContent: "center",
-  },
-  input: {
-    fontSize: 15,
-    fontFamily: "Inter_400Regular",
   },
   confidenceRow: {
     flexDirection: "row",

@@ -1,0 +1,134 @@
+You are updating an EXISTING Expo + React Native + TypeScript app called **TailMe** (Supabase backend). Do NOT rebuild. Make ONLY the changes below, keep everything else intact, and keep implementation simple and stable.
+
+GOAL: Fix posting, simplify import to screenshots only, show $ on real bets, add “tail-as-paper” for friends’ real bets, expand sports coverage (incl. UFC), and use real upcoming events/games data.
+
+========================
+1) SIMPLIFY IMPORT FLOW
+========================
+REMOVE these import methods everywhere (UI + logic + DB enums if present):
+- Text paste import
+- CSV import
+
+KEEP ONLY:
+- Screenshot import (camera/gallery upload)
+
+Update any `import_source` enum/list to only include:
+- 'screenshot'
+- (keep 'manual_form' ONLY if it already exists and is required for internal admin/testing; otherwise remove)
+
+Update UI:
+- On Import screen, remove tabs/options for text/CSV.
+- Only show “Upload screenshot” + optional “Take photo”.
+
+========================
+2) SHOW $ VALUES ON POSTS (NON-PAPER ONLY)
+========================
+On feed post cards and bet details:
+- If bet.isPaper = false AND stake_amount_cents is present:
+  - Show Stake: $X.XX
+  - Show Potential payout: $Y.YY (if present)
+  - Show Profit/Loss once settled: +$ / -$
+- If isPaper = true:
+  - Do NOT show $ fields
+  - Show “Paper” badge clearly
+
+Make formatting clean and social (chips, not big tables).
+
+========================
+3) FIX “CAN’T POST PICKS”
+========================
+There is a bug preventing posts from appearing after import/post.
+
+Required fixes:
+- Ensure screenshot import creates BOTH:
+  1) a `bet` row
+  2) a `post` row referencing bet_id
+- Ensure feed query pulls `posts` joined with `bets` and `profiles`
+- Ensure visibility rules don’t hide the user’s own posts
+- Add simple client-side error handling:
+  - If insert fails, show toast and log error
+- Add a lightweight “retry” button on failed import
+
+Also verify Supabase RLS:
+- Users must be able to insert into `bets` and `posts` for their own user_id.
+- Users must be able to read their own posts regardless of visibility.
+
+========================
+4) REAL SPORTSBOOK CONNECTIONS (KEEP SIMPLE)
+========================
+Do NOT attempt illegal or fragile automation. Implement a “real connection” in the simplest practical form:
+
+Implement “Email Receipt Import” as the first real connection (minimal viable):
+- In Settings > Sportsbooks:
+  - Show “Connect via Email Receipts (Beta)”
+  - Generate a unique forwarding address OR show an instruction to forward bet receipts to a dedicated address (scaffold if outbound email not possible on Replit)
+- If full email integration is not feasible in this environment, implement:
+  - A “Manual verify” placeholder that stores “connected=true” and shows clear “Beta: coming soon” copy.
+  - Keep the system modular so a real email parser can be added later.
+
+Additionally:
+- Keep outbound deep links to sportsbooks (“Open in FanDuel/DK”) if already present.
+
+========================
+5) TAIL FRIENDS’ REAL BETS AS PAPER (IMPORTANT)
+========================
+Add a “Tail as Paper” option on every bet post:
+- If the post’s bet.isPaper == false:
+  - Tapping Tail opens a bottom sheet:
+    1) Tail as Paper (default)
+    2) Save only (no tracking)
+- “Tail as Paper” creates a NEW bet for the current user:
+  - isPaper = true
+  - copies: sport/league/game_id, bet_type, selection, odds_american, confidence (if present)
+  - stake_amount_cents = NULL
+  - visibility defaults to user’s default (followers/private/public)
+  - creates a post for the user (unless user has “auto-post paper tails” disabled)
+- This allows trust-building and practice without real money.
+
+Keep existing Tailboard functionality if present.
+
+========================
+6) EXPAND SPORTS COVERAGE + REAL UPCOMING EVENTS
+========================
+Add support for all sports including:
+- UFC / MMA events
+
+Use REAL upcoming events/games data:
+- Integrate a single sports schedule API provider (choose ONE) and keep it minimal.
+- Cache results into `games` table (and `leagues`) via a simple admin sync button or background cron-like manual trigger.
+- If API keys are needed, store in server-side env vars only.
+
+Implementation constraint:
+- Keep it minimal: just fetch next ~14 days for selected leagues/sports including UFC events.
+
+If full API integration is too heavy for now, implement:
+- A simple server action/endpoint `POST /api/syncGames` pulling real data for at least NBA/NFL/UFC and writing to DB.
+
+========================
+7) UI SIMPLIFICATION
+========================
+Because text/CSV import is removed, simplify screens:
+- Import screen becomes a single flow (upload screenshot -> confirm -> post)
+- Remove any leftover toggles or UI related to removed features
+- Keep social-first look
+
+========================
+8) PAPER BETS FOR ALL SPORTS
+========================
+Ensure paper betting is available for any sport/event, including UFC:
+- Posting a paper bet should be possible even without sportsbook import
+- BUT keep manual entry minimal (only if needed):
+  - Choose event/game
+  - Pick type + selection + odds + confidence
+  - Post
+
+========================
+DELIVERABLE
+========================
+Implement these updates quickly without refactoring the whole app.
+Ship stable behavior:
+- Screenshot import works and posts appear immediately
+- $ values show only for real bets
+- Tail as Paper works for real bets
+- Real upcoming events appear including UFC
+- Text/CSV import removed fully

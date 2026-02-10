@@ -283,6 +283,27 @@ export default function SettingsScreen() {
           </View>
         </View>
 
+        <Text style={[styles.sectionTitle, { color: c.textSecondary, marginTop: 10 }]}>REAL CONNECTIONS</Text>
+
+        <View style={[styles.fieldGroup, { backgroundColor: c.surface, borderColor: c.border }]}>
+          <View style={styles.switchRow}>
+            <View style={styles.switchInfo}>
+              <Text style={[styles.switchLabel, { color: c.text }]}>Email Receipt Import</Text>
+              <Text style={[styles.switchDesc, { color: c.textSecondary }]}>
+                Beta: Forward bet confirmation emails to track bets automatically. Coming soon.
+              </Text>
+            </View>
+            <View style={[styles.betaBadge, { backgroundColor: c.secondaryDim }]}>
+              <Text style={[styles.betaBadgeText, { color: c.secondary }]}>BETA</Text>
+            </View>
+          </View>
+          <View style={[styles.infoRow, { borderTopWidth: 0.5, borderTopColor: c.border }]}>
+            <Text style={[styles.infoText, { color: c.textTertiary }]}>
+              This feature is being developed. When ready, you'll be able to forward sportsbook email receipts to a unique address for automatic bet tracking.
+            </Text>
+          </View>
+        </View>
+
         <Text style={[styles.sectionTitle, { color: c.textSecondary, marginTop: 30 }]}>STATS & PRIVACY</Text>
 
         <View style={[styles.fieldGroup, { backgroundColor: c.surface, borderColor: c.border }]}>
@@ -435,5 +456,15 @@ const styles = StyleSheet.create({
   logoutBtnText: {
     fontSize: 15,
     fontFamily: "Inter_600SemiBold",
+  },
+  betaBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  betaBadgeText: {
+    fontSize: 10,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: 0.5,
   },
 });

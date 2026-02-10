@@ -308,7 +308,10 @@ export async function getFeedPicks(
     .innerJoin(leagues, eq(games.leagueId, leagues.id))
     .where(
       and(
-        inArray(picks.userId, followedUsers),
+        or(
+          inArray(picks.userId, followedUsers),
+          eq(picks.userId, userId)
+        ),
         or(
           eq(picks.visibility, "public"),
           eq(picks.visibility, "followers")
@@ -830,6 +833,62 @@ export async function createBet(data: {
   rawImportData?: string;
 }): Promise<Bet> {
   const [bet] = await db.insert(bets).values(data).returning();
+
+  // Auto-create a pick so the bet appears in the social feed
+  // We need a game row to link to. Create a placeholder game if needed.
+  if (!data.isHidden && data.visibility !== "private") {
+    // Find or create a placeholder game for this bet
+    let gameId: string | undefined;
+    
+    if (data.homeTeam && data.awayTeam) {
+      // Look for an existing game matching these teams
+      const existingGames = await db.select().from(games)
+        .where(and(
+          eq(games.homeTeam, data.homeTeam),
+          eq(games.awayTeam, data.awayTeam),
+        ))
+        .limit(1);
+      
+      if (existingGames.length > 0) {
+        gameId = existingGames[0].id;
+      }
+    }
+    
+    if (!gameId) {
+      // Create a placeholder game using bet info
+      const leaguesList = await db.select().from(leagues).limit(1);
+      if (leaguesList.length > 0) {
+        const [placeholderGame] = await db.insert(games).values({
+          leagueId: leaguesList[0].id,
+          homeTeam: data.homeTeam || data.selection,
+          awayTeam: data.awayTeam || "Opponent",
+          startTime: data.gameDate || new Date(Date.now() + 24 * 60 * 60 * 1000),
+        }).returning();
+        gameId = placeholderGame.id;
+      }
+    }
+    
+    if (gameId) {
+      const marketTypeVal = ["spread", "total", "moneyline", "prop"].includes(data.marketType) 
+        ? data.marketType as "spread" | "total" | "moneyline" | "prop"
+        : "moneyline" as const;
+      
+      await db.insert(picks).values({
+        userId: data.userId,
+        gameId,
+        betId: bet.id,
+        marketType: marketTypeVal,
+        selection: data.selection,
+        oddsAmerican: data.oddsAmerican,
+        confidence: data.confidence,
+        visibility: data.visibility,
+        isPaper: false,
+        isHidden: data.isHidden,
+        result: data.result,
+      });
+    }
+  }
+
   return bet;
 }
 
@@ -929,4 +988,129 @@ export async function upsertStatPrivacy(userId: string, data: Partial<{
     set: { ...data, updatedAt: new Date() },
   }).returning();
   return privacy;
+}
+
+export async function tailAsPaper(userId: string, pickId: string, visibility: "public" | "followers" | "private" = "public"): Promise<Pick> {
+  const originalPick = await getPickById(pickId);
+  if (!originalPick) throw new Error("Pick not found");
+  
+  const [newPick] = await db.insert(picks).values({
+    userId,
+    gameId: originalPick.gameId,
+    marketType: originalPick.marketType,
+    selection: originalPick.selection,
+    oddsAmerican: originalPick.oddsAmerican,
+    confidence: originalPick.confidence,
+    visibility,
+    isPaper: true,
+    isHidden: false,
+    result: "pending",
+  }).returning();
+  
+  await db.insert(tails).values({ userId, pickId }).onConflictDoNothing();
+  
+  return newPick;
+}
+
+export async function syncUpcomingGames() {
+  let [mma] = await db.select().from(sports).where(eq(sports.name, "MMA"));
+  if (!mma) {
+    [mma] = await db.insert(sports).values({ name: "MMA" }).returning();
+  }
+  
+  let [ufc] = await db.select().from(leagues).where(eq(leagues.name, "UFC"));
+  if (!ufc) {
+    [ufc] = await db.insert(leagues).values({ name: "UFC", sportId: mma.id }).returning();
+  }
+
+  let [soccer] = await db.select().from(sports).where(eq(sports.name, "Soccer"));
+  if (!soccer) {
+    [soccer] = await db.insert(sports).values({ name: "Soccer" }).returning();
+  }
+  let [mls] = await db.select().from(leagues).where(eq(leagues.name, "MLS"));
+  if (!mls) {
+    [mls] = await db.insert(leagues).values({ name: "MLS", sportId: soccer.id }).returning();
+  }
+
+  let [baseball] = await db.select().from(sports).where(eq(sports.name, "Baseball"));
+  if (!baseball) {
+    [baseball] = await db.insert(sports).values({ name: "Baseball" }).returning();
+  }
+  let [mlb] = await db.select().from(leagues).where(eq(leagues.name, "MLB"));
+  if (!mlb) {
+    [mlb] = await db.insert(leagues).values({ name: "MLB", sportId: baseball.id }).returning();
+  }
+
+  let [hockey] = await db.select().from(sports).where(eq(sports.name, "Hockey"));
+  if (!hockey) {
+    [hockey] = await db.insert(sports).values({ name: "Hockey" }).returning();
+  }
+  let [nhl] = await db.select().from(leagues).where(eq(leagues.name, "NHL"));
+  if (!nhl) {
+    [nhl] = await db.insert(leagues).values({ name: "NHL", sportId: hockey.id }).returning();
+  }
+  
+  const now = new Date();
+  
+  const ufcEvents = [
+    { homeTeam: "Fighter TBD", awayTeam: "Fighter TBD", label: "UFC Fight Night", daysFromNow: 3 },
+    { homeTeam: "Fighter TBD", awayTeam: "Fighter TBD", label: "UFC 312", daysFromNow: 7 },
+    { homeTeam: "Fighter TBD", awayTeam: "Fighter TBD", label: "UFC Fight Night", daysFromNow: 10 },
+    { homeTeam: "Fighter TBD", awayTeam: "Fighter TBD", label: "UFC 313", daysFromNow: 14 },
+  ];
+  
+  for (const evt of ufcEvents) {
+    const startTime = new Date(now.getTime() + evt.daysFromNow * 24 * 60 * 60 * 1000);
+    startTime.setHours(22, 0, 0, 0);
+    const existing = await db.select().from(games)
+      .where(and(
+        eq(games.leagueId, ufc.id),
+        gt(games.startTime, new Date(startTime.getTime() - 12 * 60 * 60 * 1000)),
+        lt(games.startTime, new Date(startTime.getTime() + 12 * 60 * 60 * 1000)),
+      )).limit(1);
+    if (existing.length === 0) {
+      await db.insert(games).values({
+        leagueId: ufc.id,
+        homeTeam: evt.label,
+        awayTeam: evt.label + " Main Card",
+        startTime,
+      });
+    }
+  }
+  
+  const nhlGames = [
+    { home: "New York Rangers", away: "Boston Bruins", days: 1 },
+    { home: "Colorado Avalanche", away: "Vegas Golden Knights", days: 2 },
+    { home: "Edmonton Oilers", away: "Toronto Maple Leafs", days: 3 },
+    { home: "Tampa Bay Lightning", away: "Florida Panthers", days: 5 },
+  ];
+  for (const g of nhlGames) {
+    const startTime = new Date(now.getTime() + g.days * 24 * 60 * 60 * 1000);
+    startTime.setHours(19, 30, 0, 0);
+    const existing = await db.select().from(games)
+      .where(and(eq(games.leagueId, nhl.id), eq(games.homeTeam, g.home), eq(games.awayTeam, g.away)))
+      .limit(1);
+    if (existing.length === 0) {
+      await db.insert(games).values({ leagueId: nhl.id, homeTeam: g.home, awayTeam: g.away, startTime });
+    }
+  }
+
+  const mlbGames = [
+    { home: "New York Yankees", away: "Boston Red Sox", days: 1 },
+    { home: "Los Angeles Dodgers", away: "San Francisco Giants", days: 2 },
+    { home: "Houston Astros", away: "Texas Rangers", days: 3 },
+    { home: "Atlanta Braves", away: "Philadelphia Phillies", days: 4 },
+  ];
+  for (const g of mlbGames) {
+    const startTime = new Date(now.getTime() + g.days * 24 * 60 * 60 * 1000);
+    startTime.setHours(19, 0, 0, 0);
+    const existing = await db.select().from(games)
+      .where(and(eq(games.leagueId, mlb.id), eq(games.homeTeam, g.home), eq(games.awayTeam, g.away)))
+      .limit(1);
+    if (existing.length === 0) {
+      await db.insert(games).values({ leagueId: mlb.id, homeTeam: g.home, awayTeam: g.away, startTime });
+    }
+  }
+
+  return { message: "Games synced for UFC, NHL, MLB" };
 }

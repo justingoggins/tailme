@@ -239,7 +239,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const tailCount = await storage.getTailCount(item.pick.id);
         const tailed = await storage.isTailed(req.session.userId!, item.pick.id);
         const stats = await storage.getUserStats(item.user.id);
-        return { ...item, tailCount, tailed, stats };
+        let bet = null;
+        if (item.pick.betId) {
+          bet = await storage.getBetById(item.pick.betId);
+        }
+        return { ...item, tailCount, tailed, stats, bet };
       })
     );
 
@@ -256,7 +260,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const tailCount = await storage.getTailCount(item.pick.id);
         const tailed = await storage.isTailed(req.session.userId!, item.pick.id);
         const stats = await storage.getUserStats(item.user.id);
-        return { ...item, tailCount, tailed, stats };
+        let bet = null;
+        if (item.pick.betId) {
+          bet = await storage.getBetById(item.pick.betId);
+        }
+        return { ...item, tailCount, tailed, stats, bet };
       })
     );
 
@@ -487,6 +495,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
       privacy = await storage.getStatPrivacy(req.params.userId);
     }
     res.json({ stats, privacy });
+  });
+
+  app.post("/api/tail-as-paper/:pickId", requireAuth, async (req: Request, res: Response) => {
+    try {
+      const visibility = req.body.visibility || "public";
+      const newPick = await storage.tailAsPaper(req.session.userId!, req.params.pickId, visibility);
+      res.json(newPick);
+    } catch (e: any) {
+      res.status(400).json({ message: e.message || "Failed to tail as paper" });
+    }
+  });
+
+  app.post("/api/syncGames", requireAdmin, async (_req: Request, res: Response) => {
+    try {
+      const result = await storage.syncUpcomingGames();
+      res.json(result);
+    } catch (e: any) {
+      res.status(500).json({ message: e.message || "Sync failed" });
+    }
   });
 
   const httpServer = createServer(app);

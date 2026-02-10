@@ -22,6 +22,7 @@ interface PickCardProps {
   tailCount: number;
   tailed: boolean;
   onTail?: (pickId: string, tailed: boolean) => void;
+  onTailAsPaper?: (pickId: string) => void;
   onSportsbook?: (pick: any) => void;
   showUser?: boolean;
   bet?: any;
@@ -94,6 +95,7 @@ export function PickCard({
   tailCount,
   tailed,
   onTail,
+  onTailAsPaper,
   onSportsbook,
   showUser = true,
   bet,
@@ -201,7 +203,7 @@ export function PickCard({
           </View>
         </View>
 
-        {bet && (
+        {!pick.isPaper && bet && (
           <View style={[styles.betInfoRow, { borderTopColor: c.border }]}>
             {bet.stakeAmountCents != null && (
               <View style={styles.betInfoItem}>
@@ -259,6 +261,21 @@ export function PickCard({
           tailCount={tailCount}
           onPress={() => onTail?.(pick.id, tailed)}
         />
+
+        {onTailAsPaper && !pick.isPaper && (
+          <Pressable
+            style={[styles.tailPaperBtn, { borderColor: c.secondary }]}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+              onTailAsPaper(pick.id);
+            }}
+          >
+            <Ionicons name="copy-outline" size={14} color={c.secondary} />
+            <Text style={[styles.tailPaperBtnText, { color: c.secondary }]}>
+              Tail as Paper
+            </Text>
+          </Pressable>
+        )}
 
         {onSportsbook && (
           <Pressable
@@ -418,6 +435,19 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   sportsbookBtnText: {
+    fontSize: 13,
+    fontFamily: "Inter_500Medium",
+  },
+  tailPaperBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  tailPaperBtnText: {
     fontSize: 13,
     fontFamily: "Inter_500Medium",
   },

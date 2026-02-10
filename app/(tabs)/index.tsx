@@ -6,6 +6,7 @@ import {
   StyleSheet,
   RefreshControl,
   Platform,
+  Alert,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -52,6 +53,24 @@ export default function FeedScreen() {
     tailMutation.mutate({ pickId, tailed });
   }, []);
 
+  const tailAsPaperMutation = useMutation({
+    mutationFn: async ({ pickId }: { pickId: string }) => {
+      await apiRequest("POST", `/api/tail-as-paper/${pickId}`, { visibility: "public" });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/feed"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/tailboard"] });
+      Alert.alert("Tailed as Paper", "This pick has been added to your paper picks.");
+    },
+    onError: (e: any) => {
+      Alert.alert("Error", e.message || "Failed to tail as paper.");
+    },
+  });
+
+  const handleTailAsPaper = useCallback((pickId: string) => {
+    tailAsPaperMutation.mutate({ pickId });
+  }, []);
+
   const renderItem = useCallback(({ item }: { item: any }) => (
     <PickCard
       pick={item.pick}
@@ -62,9 +81,11 @@ export default function FeedScreen() {
       tailCount={item.tailCount}
       tailed={item.tailed}
       onTail={handleTail}
+      onTailAsPaper={handleTailAsPaper}
       onSportsbook={setSportsbookData}
+      bet={item.bet}
     />
-  ), [handleTail]);
+  ), [handleTail, handleTailAsPaper]);
 
   const feed = feedData || [];
 
