@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   View,
   Text,
@@ -14,8 +14,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { Ionicons, Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
+import { fetch } from "expo/fetch";
 import { useAuth } from "@/lib/auth-context";
-import { apiRequest } from "@/lib/query-client";
+import { apiRequest, getApiUrl } from "@/lib/query-client";
 import Colors from "@/constants/colors";
 
 export default function SettingsScreen() {
@@ -27,6 +28,50 @@ export default function SettingsScreen() {
   const [bio, setBio] = useState(user?.bio || "");
   const [isPrivate, setIsPrivate] = useState(user?.isPrivate || false);
   const [saving, setSaving] = useState(false);
+
+  const [sportsbooksAll, setSportsbooksAll] = useState<any[]>([]);
+  const [connections, setConnections] = useState<any[]>([]);
+  const [showAddBook, setShowAddBook] = useState(false);
+
+  const loadSportsbooks = async () => {
+    try {
+      const baseUrl = getApiUrl();
+      const [sbRes, connRes] = await Promise.all([
+        fetch(new URL("/api/sportsbooks", baseUrl).toString(), { credentials: "include" }),
+        fetch(new URL("/api/sportsbook-connections", baseUrl).toString(), { credentials: "include" }),
+      ]);
+      if (sbRes.ok) setSportsbooksAll(await sbRes.json());
+      if (connRes.ok) setConnections(await connRes.json());
+    } catch {}
+  };
+
+  useEffect(() => {
+    loadSportsbooks();
+  }, []);
+
+  const addSportsbook = async (sportsbookId: number) => {
+    try {
+      await apiRequest("POST", "/api/sportsbook-connections", { sportsbookId });
+      await loadSportsbooks();
+      setShowAddBook(false);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch (e: any) {
+      Alert.alert("Error", e.message || "Failed to add sportsbook.");
+    }
+  };
+
+  const removeSportsbook = async (sportsbookId: number) => {
+    try {
+      await apiRequest("DELETE", `/api/sportsbook-connections/${sportsbookId}`);
+      await loadSportsbooks();
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch (e: any) {
+      Alert.alert("Error", e.message || "Failed to remove sportsbook.");
+    }
+  };
+
+  const connectedIds = connections.map((cn: any) => cn.sportsbookId);
+  const availableBooks = sportsbooksAll.filter((sb: any) => !connectedIds.includes(sb.id));
 
   const handleSave = async () => {
     setSaving(true);
@@ -142,6 +187,117 @@ export default function SettingsScreen() {
           <Text style={styles.saveBtnText}>{saving ? "Saving..." : "Save Changes"}</Text>
         </Pressable>
 
+        <Text style={[styles.sectionTitle, { color: c.textSecondary, marginTop: 30 }]}>SPORTSBOOKS</Text>
+
+        <View style={[styles.fieldGroup, { backgroundColor: c.surface, borderColor: c.border }]}>
+          {connections.length === 0 ? (
+            <View style={styles.infoRow}>
+              <Text style={[styles.infoText, { color: c.textSecondary }]}>
+                No sportsbooks connected yet.
+              </Text>
+            </View>
+          ) : (
+            connections.map((conn: any, idx: number) => {
+              const book = sportsbooksAll.find((sb: any) => sb.id === conn.sportsbookId);
+              return (
+                <View
+                  key={conn.id || conn.sportsbookId}
+                  style={[
+                    styles.switchRow,
+                    idx < connections.length - 1 && { borderBottomWidth: 0.5, borderBottomColor: c.border },
+                  ]}
+                >
+                  <View style={styles.switchInfo}>
+                    <Text style={[styles.switchLabel, { color: c.text }]}>
+                      {book?.name || `Sportsbook #${conn.sportsbookId}`}
+                    </Text>
+                    <Text style={[styles.switchDesc, { color: c.textSecondary }]}>
+                      {conn.defaultVisibility || "public"}
+                    </Text>
+                  </View>
+                  <Switch
+                    value={conn.autoPost ?? true}
+                    onValueChange={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    }}
+                    trackColor={{ false: c.border, true: c.accent }}
+                    thumbColor="#fff"
+                  />
+                  <Pressable
+                    onPress={() => removeSportsbook(conn.sportsbookId)}
+                    hitSlop={8}
+                  >
+                    <Ionicons name="close-circle" size={22} color={c.danger} />
+                  </Pressable>
+                </View>
+              );
+            })
+          )}
+        </View>
+
+        <Pressable
+          style={({ pressed }) => [
+            styles.addBookBtn,
+            { borderColor: c.accent, opacity: pressed ? 0.8 : 1 },
+          ]}
+          onPress={() => setShowAddBook(!showAddBook)}
+        >
+          <Ionicons name={showAddBook ? "close" : "add"} size={18} color={c.accent} />
+          <Text style={[styles.addBookBtnText, { color: c.accent }]}>
+            {showAddBook ? "Cancel" : "Add Sportsbook"}
+          </Text>
+        </Pressable>
+
+        {showAddBook && (
+          <View style={[styles.fieldGroup, { backgroundColor: c.surface, borderColor: c.border, marginTop: 10 }]}>
+            {availableBooks.length === 0 ? (
+              <View style={styles.infoRow}>
+                <Text style={[styles.infoText, { color: c.textSecondary }]}>
+                  All available sportsbooks are already connected.
+                </Text>
+              </View>
+            ) : (
+              availableBooks.map((sb: any, idx: number) => (
+                <Pressable
+                  key={sb.id}
+                  style={({ pressed }) => [
+                    styles.navRow,
+                    { opacity: pressed ? 0.7 : 1 },
+                    idx < availableBooks.length - 1 && { borderBottomWidth: 0.5, borderBottomColor: c.border },
+                  ]}
+                  onPress={() => addSportsbook(sb.id)}
+                >
+                  <Text style={[styles.switchLabel, { color: c.text }]}>{sb.name}</Text>
+                  <Ionicons name="add-circle-outline" size={22} color={c.accent} />
+                </Pressable>
+              ))
+            )}
+          </View>
+        )}
+
+        <View style={[styles.fieldGroup, { backgroundColor: c.surface, borderColor: c.border, marginTop: 10 }]}>
+          <View style={styles.infoRow}>
+            <Text style={[styles.infoText, { color: c.textSecondary }]}>
+              TailMe does not place bets or handle funds. All wagers are placed through your sportsbook.
+            </Text>
+          </View>
+        </View>
+
+        <Text style={[styles.sectionTitle, { color: c.textSecondary, marginTop: 30 }]}>STATS & PRIVACY</Text>
+
+        <View style={[styles.fieldGroup, { backgroundColor: c.surface, borderColor: c.border }]}>
+          <Pressable
+            style={({ pressed }) => [
+              styles.navRow,
+              { opacity: pressed ? 0.7 : 1 },
+            ]}
+            onPress={() => router.push("/stat-privacy")}
+          >
+            <Text style={[styles.switchLabel, { color: c.text }]}>Stat Visibility</Text>
+            <Ionicons name="chevron-forward" size={20} color={c.textSecondary} />
+          </Pressable>
+        </View>
+
         <Text style={[styles.sectionTitle, { color: c.textSecondary, marginTop: 30 }]}>ABOUT</Text>
 
         <View style={[styles.fieldGroup, { backgroundColor: c.surface, borderColor: c.border }]}>
@@ -245,6 +401,26 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontFamily: "Inter_400Regular",
     lineHeight: 20,
+  },
+  addBookBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginBottom: 10,
+  },
+  addBookBtnText: {
+    fontSize: 14,
+    fontFamily: "Inter_600SemiBold",
+  },
+  navRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    padding: 14,
   },
   logoutBtn: {
     flexDirection: "row",

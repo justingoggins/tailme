@@ -9,6 +9,9 @@ import {
   tails,
   sportsbooks,
   userStats,
+  bets,
+  sportsbookConnections,
+  statPrivacySettings,
   type User,
   type Pick,
   type Game,
@@ -17,6 +20,9 @@ import {
   type Tail,
   type Sportsbook,
   type UserStat,
+  type Bet,
+  type SportsbookConnection,
+  type StatPrivacy,
 } from "@shared/schema";
 import { eq, and, desc, sql, inArray, or, ne, asc, gt, lt, ilike } from "drizzle-orm";
 import bcrypt from "bcryptjs";
@@ -569,13 +575,26 @@ export async function recalcUserStats(userId: string) {
     .from(picks)
     .where(and(eq(picks.userId, userId), ne(picks.result, "pending")));
 
-  let wins = 0,
-    losses = 0,
-    pushes = 0;
+  const userBetsAll = await db
+    .select()
+    .from(bets)
+    .where(and(eq(bets.userId, userId), ne(bets.result, "pending")));
+
+  let wins = 0, losses = 0, pushes = 0;
   for (const p of userPicks) {
     if (p.result === "win") wins++;
     else if (p.result === "loss") losses++;
     else pushes++;
+  }
+  for (const b of userBetsAll) {
+  }
+
+  const standaloneBets = userBetsAll;
+  let betWins = 0, betLosses = 0, betPushes = 0;
+  for (const b of standaloneBets) {
+    if (b.result === "win") betWins++;
+    else if (b.result === "loss") betLosses++;
+    else betPushes++;
   }
 
   const total = wins + losses;
@@ -584,11 +603,8 @@ export async function recalcUserStats(userId: string) {
   let roi = 0;
   for (const p of userPicks) {
     if (p.result === "win") {
-      if (p.oddsAmerican > 0) {
-        roi += p.oddsAmerican / 100;
-      } else {
-        roi += 100 / Math.abs(p.oddsAmerican);
-      }
+      if (p.oddsAmerican > 0) roi += p.oddsAmerican / 100;
+      else roi += 100 / Math.abs(p.oddsAmerican);
     } else if (p.result === "loss") {
       roi -= 1;
     }
@@ -609,27 +625,114 @@ export async function recalcUserStats(userId: string) {
     }
   }
 
+  let longestWinStreak = 0;
+  let currentWinStreak = 0;
+  const chronological = [...sorted].reverse();
+  for (const p of chronological) {
+    if (p.result === "win") {
+      currentWinStreak++;
+      longestWinStreak = Math.max(longestWinStreak, currentWinStreak);
+    } else {
+      currentWinStreak = 0;
+    }
+  }
+
+  let netPnlCents = 0;
+  let totalStaked = 0;
+  let totalOddsSum = 0;
+  let totalStakeCentsSum = 0;
+  let betsWithStake = 0;
+  for (const b of userBetsAll) {
+    if (b.profitCents !== null && b.profitCents !== undefined) {
+      netPnlCents += b.profitCents;
+    }
+    if (b.stakeAmountCents) {
+      totalStaked += b.stakeAmountCents;
+      totalStakeCentsSum += b.stakeAmountCents;
+      betsWithStake++;
+    }
+    totalOddsSum += b.oddsAmerican;
+  }
+
+  const totalBets = userBetsAll.length;
+  const avgOdds = totalBets > 0 ? totalOddsSum / totalBets : 0;
+  const avgStakeCents = betsWithStake > 0 ? Math.round(totalStakeCentsSum / betsWithStake) : 0;
+  const profitabilityPercent = totalStaked > 0 ? (netPnlCents / totalStaked) * 100 : 0;
+
+  let betsPerWeek = 0;
+  if (userBetsAll.length > 1) {
+    const oldestBet = userBetsAll.reduce((old, b) => 
+      (b.createdAt < old.createdAt ? b : old), userBetsAll[0]);
+    const weeksSinceFirst = Math.max(1, (Date.now() - oldestBet.createdAt.getTime()) / (7 * 24 * 60 * 60 * 1000));
+    betsPerWeek = Math.round((userBetsAll.length / weeksSinceFirst) * 10) / 10;
+  }
+
+  const consistencyScore = Math.min(100, Math.round(
+    (winRate * 40) + (Math.min(betsPerWeek, 10) * 3) + (longestWinStreak * 2)
+  ));
+
+  const settledBets = userBetsAll
+    .filter(b => b.settledAt && b.profitCents !== null)
+    .sort((a, b) => (a.settledAt!.getTime()) - (b.settledAt!.getTime()));
+  
+  let cumulativePnl = 0;
+  const pnlHistory = settledBets.slice(-30).map(b => {
+    cumulativePnl += (b.profitCents || 0);
+    return { date: b.settledAt!.toISOString().slice(0, 10), pnl: cumulativePnl };
+  });
+
+  const weeklyPnl: { week: string; pnl: number }[] = [];
+  const now = new Date();
+  for (let i = 11; i >= 0; i--) {
+    const weekStart = new Date(now.getTime() - (i + 1) * 7 * 24 * 60 * 60 * 1000);
+    const weekEnd = new Date(now.getTime() - i * 7 * 24 * 60 * 60 * 1000);
+    const weekLabel = weekStart.toISOString().slice(5, 10);
+    let weekPnl = 0;
+    for (const b of settledBets) {
+      if (b.settledAt! >= weekStart && b.settledAt! < weekEnd) {
+        weekPnl += (b.profitCents || 0);
+      }
+    }
+    weeklyPnl.push({ week: weekLabel, pnl: weekPnl });
+  }
+
   await db
     .insert(userStats)
     .values({
       userId,
-      wins,
-      losses,
-      pushes,
+      wins, losses, pushes,
       winRate: Math.round(winRate * 1000) / 1000,
       roi: Math.round(roi * 100) / 100,
       streak,
+      longestWinStreak,
+      netPnlCents,
+      profitabilityPercent: Math.round(profitabilityPercent * 100) / 100,
+      avgOdds: Math.round(avgOdds * 10) / 10,
+      avgStakeCents,
+      consistencyScore: Math.round(consistencyScore * 10) / 10,
+      totalBets,
+      betsPerWeek,
+      pnlHistory,
+      weeklyPnl,
       updatedAt: new Date(),
     })
     .onConflictDoUpdate({
       target: userStats.userId,
       set: {
-        wins,
-        losses,
-        pushes,
+        wins, losses, pushes,
         winRate: Math.round(winRate * 1000) / 1000,
         roi: Math.round(roi * 100) / 100,
         streak,
+        longestWinStreak,
+        netPnlCents,
+        profitabilityPercent: Math.round(profitabilityPercent * 100) / 100,
+        avgOdds: Math.round(avgOdds * 10) / 10,
+        avgStakeCents,
+        consistencyScore: Math.round(consistencyScore * 10) / 10,
+        totalBets,
+        betsPerWeek,
+        pnlHistory,
+        weeklyPnl,
         updatedAt: new Date(),
       },
     });
@@ -704,4 +807,126 @@ export async function getAllGamesForAdmin() {
     .from(games)
     .innerJoin(leagues, eq(games.leagueId, leagues.id))
     .orderBy(asc(games.startTime));
+}
+
+export async function createBet(data: {
+  userId: string;
+  sportsbookId?: string;
+  sport?: string;
+  league?: string;
+  homeTeam?: string;
+  awayTeam?: string;
+  gameDate?: Date;
+  marketType: string;
+  selection: string;
+  oddsAmerican: number;
+  stakeAmountCents?: number;
+  confidence: number;
+  visibility: "public" | "followers" | "private";
+  isHidden: boolean;
+  result: "pending" | "win" | "loss" | "push";
+  profitCents?: number;
+  importSource: "manual" | "text_paste" | "csv" | "screenshot" | "lifetime_import";
+  rawImportData?: string;
+}): Promise<Bet> {
+  const [bet] = await db.insert(bets).values(data).returning();
+  return bet;
+}
+
+export async function createBetsBulk(betsData: Array<{
+  userId: string;
+  sportsbookId?: string;
+  sport?: string;
+  league?: string;
+  homeTeam?: string;
+  awayTeam?: string;
+  gameDate?: Date;
+  marketType: string;
+  selection: string;
+  oddsAmerican: number;
+  stakeAmountCents?: number;
+  confidence: number;
+  visibility: "public" | "followers" | "private";
+  isHidden: boolean;
+  result: "pending" | "win" | "loss" | "push";
+  profitCents?: number;
+  importSource: "manual" | "text_paste" | "csv" | "screenshot" | "lifetime_import";
+  rawImportData?: string;
+}>): Promise<Bet[]> {
+  if (betsData.length === 0) return [];
+  return db.insert(bets).values(betsData).returning();
+}
+
+export async function getUserBets(userId: string, limit: number = 50, offset: number = 0): Promise<Bet[]> {
+  return db.select().from(bets).where(eq(bets.userId, userId)).orderBy(desc(bets.createdAt)).limit(limit).offset(offset);
+}
+
+export async function getBetById(id: string): Promise<Bet | undefined> {
+  const [bet] = await db.select().from(bets).where(eq(bets.id, id));
+  return bet;
+}
+
+export async function updateBetResult(betId: string, result: "win" | "loss" | "push", profitCents?: number) {
+  await db.update(bets).set({ result, profitCents, settledAt: new Date(), updatedAt: new Date() }).where(eq(bets.id, betId));
+}
+
+export async function getSportsbookConnections(userId: string): Promise<SportsbookConnection[]> {
+  return db.select().from(sportsbookConnections).where(eq(sportsbookConnections.userId, userId));
+}
+
+export async function upsertSportsbookConnection(data: {
+  userId: string;
+  sportsbookId: string;
+  autoPost?: boolean;
+  defaultVisibility?: "public" | "followers" | "private";
+  defaultProtected?: boolean;
+}): Promise<SportsbookConnection> {
+  const [conn] = await db.insert(sportsbookConnections).values({
+    userId: data.userId,
+    sportsbookId: data.sportsbookId,
+    autoPost: data.autoPost ?? true,
+    defaultVisibility: data.defaultVisibility ?? "public",
+    defaultProtected: data.defaultProtected ?? false,
+  }).onConflictDoUpdate({
+    target: [sportsbookConnections.userId, sportsbookConnections.sportsbookId],
+    set: {
+      autoPost: data.autoPost ?? true,
+      defaultVisibility: data.defaultVisibility ?? "public",
+      defaultProtected: data.defaultProtected ?? false,
+      updatedAt: new Date(),
+    },
+  }).returning();
+  return conn;
+}
+
+export async function deleteSportsbookConnection(userId: string, sportsbookId: string) {
+  await db.delete(sportsbookConnections).where(
+    and(eq(sportsbookConnections.userId, userId), eq(sportsbookConnections.sportsbookId, sportsbookId))
+  );
+}
+
+export async function getStatPrivacy(userId: string): Promise<StatPrivacy | undefined> {
+  const [privacy] = await db.select().from(statPrivacySettings).where(eq(statPrivacySettings.userId, userId));
+  return privacy;
+}
+
+export async function upsertStatPrivacy(userId: string, data: Partial<{
+  showWinRate: boolean;
+  showRoi: boolean;
+  showNetPnl: boolean;
+  showCharts: boolean;
+  showVolume: boolean;
+  showBreakdown: boolean;
+  showAvgOdds: boolean;
+  showAvgStake: boolean;
+  excludeHiddenFromPublic: boolean;
+}>): Promise<StatPrivacy> {
+  const [privacy] = await db.insert(statPrivacySettings).values({
+    userId,
+    ...data,
+  }).onConflictDoUpdate({
+    target: statPrivacySettings.userId,
+    set: { ...data, updatedAt: new Date() },
+  }).returning();
+  return privacy;
 }

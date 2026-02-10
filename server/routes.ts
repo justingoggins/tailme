@@ -9,6 +9,9 @@ import {
   createPickSchema,
   updateProfileSchema,
   settleGameSchema,
+  importBetSchema,
+  importBetsBulkSchema,
+  updateStatPrivacySchema,
 } from "@shared/schema";
 import * as storage from "./storage";
 
@@ -330,6 +333,160 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (e: any) {
       res.status(400).json({ message: e.message || "Invalid data" });
     }
+  });
+
+  // ========== BETS (Import) Routes ==========
+
+  app.post("/api/bets/import", requireAuth, async (req: Request, res: Response) => {
+    try {
+      const data = importBetSchema.parse(req.body);
+      const bet = await storage.createBet({
+        userId: req.session.userId!,
+        sportsbookId: data.sportsbookId,
+        sport: data.sport,
+        league: data.league,
+        homeTeam: data.homeTeam,
+        awayTeam: data.awayTeam,
+        gameDate: data.gameDate ? new Date(data.gameDate) : undefined,
+        marketType: data.marketType,
+        selection: data.selection,
+        oddsAmerican: data.oddsAmerican,
+        stakeAmountCents: data.stakeAmountCents,
+        confidence: data.confidence,
+        visibility: data.visibility,
+        isHidden: data.isHidden,
+        result: data.result,
+        profitCents: data.profitCents,
+        importSource: data.importSource,
+        rawImportData: data.rawImportData,
+      });
+      await storage.recalcUserStats(req.session.userId!);
+      res.json(bet);
+    } catch (e: any) {
+      res.status(400).json({ message: e.message || "Invalid data" });
+    }
+  });
+
+  app.post("/api/bets/import/bulk", requireAuth, async (req: Request, res: Response) => {
+    try {
+      const data = importBetsBulkSchema.parse(req.body);
+      const betsData = data.bets.map((b) => ({
+        userId: req.session.userId!,
+        sportsbookId: b.sportsbookId,
+        sport: b.sport,
+        league: b.league,
+        homeTeam: b.homeTeam,
+        awayTeam: b.awayTeam,
+        gameDate: b.gameDate ? new Date(b.gameDate) : undefined,
+        marketType: b.marketType,
+        selection: b.selection,
+        oddsAmerican: b.oddsAmerican,
+        stakeAmountCents: b.stakeAmountCents,
+        confidence: b.confidence,
+        visibility: b.visibility,
+        isHidden: b.isHidden,
+        result: b.result,
+        profitCents: b.profitCents,
+        importSource: data.importSource,
+        rawImportData: b.rawImportData,
+      }));
+      const createdBets = await storage.createBetsBulk(betsData);
+      await storage.recalcUserStats(req.session.userId!);
+      res.json({ imported: createdBets.length, bets: createdBets });
+    } catch (e: any) {
+      res.status(400).json({ message: e.message || "Invalid data" });
+    }
+  });
+
+  app.get("/api/bets", requireAuth, async (req: Request, res: Response) => {
+    const limit = parseInt(req.query.limit as string) || 50;
+    const offset = parseInt(req.query.offset as string) || 0;
+    const userBets = await storage.getUserBets(req.session.userId!, limit, offset);
+    res.json(userBets);
+  });
+
+  app.patch("/api/bets/:betId/result", requireAuth, async (req: Request, res: Response) => {
+    try {
+      const bet = await storage.getBetById(req.params.betId);
+      if (!bet || bet.userId !== req.session.userId) {
+        return res.status(404).json({ message: "Bet not found" });
+      }
+      const { result, profitCents } = req.body;
+      if (!["win", "loss", "push"].includes(result)) {
+        return res.status(400).json({ message: "Invalid result" });
+      }
+      await storage.updateBetResult(req.params.betId, result, profitCents);
+      await storage.recalcUserStats(req.session.userId!);
+      res.json({ success: true });
+    } catch (e: any) {
+      res.status(400).json({ message: e.message || "Failed to update bet" });
+    }
+  });
+
+  // ========== Sportsbook Connection Routes ==========
+
+  app.get("/api/sportsbook-connections", requireAuth, async (req: Request, res: Response) => {
+    const connections = await storage.getSportsbookConnections(req.session.userId!);
+    res.json(connections);
+  });
+
+  app.post("/api/sportsbook-connections", requireAuth, async (req: Request, res: Response) => {
+    try {
+      const { sportsbookId, autoPost, defaultVisibility, defaultProtected } = req.body;
+      if (!sportsbookId) {
+        return res.status(400).json({ message: "sportsbookId required" });
+      }
+      const conn = await storage.upsertSportsbookConnection({
+        userId: req.session.userId!,
+        sportsbookId,
+        autoPost,
+        defaultVisibility,
+        defaultProtected,
+      });
+      res.json(conn);
+    } catch (e: any) {
+      res.status(400).json({ message: e.message || "Failed to save connection" });
+    }
+  });
+
+  app.delete("/api/sportsbook-connections/:sportsbookId", requireAuth, async (req: Request, res: Response) => {
+    await storage.deleteSportsbookConnection(req.session.userId!, req.params.sportsbookId);
+    res.json({ success: true });
+  });
+
+  // ========== Stat Privacy Routes ==========
+
+  app.get("/api/stat-privacy", requireAuth, async (req: Request, res: Response) => {
+    const privacy = await storage.getStatPrivacy(req.session.userId!);
+    res.json(privacy || {
+      showWinRate: true, showRoi: true, showNetPnl: true, showCharts: true,
+      showVolume: true, showBreakdown: true, showAvgOdds: true, showAvgStake: true,
+      excludeHiddenFromPublic: true,
+    });
+  });
+
+  app.put("/api/stat-privacy", requireAuth, async (req: Request, res: Response) => {
+    try {
+      const data = updateStatPrivacySchema.parse(req.body);
+      const privacy = await storage.upsertStatPrivacy(req.session.userId!, data);
+      res.json(privacy);
+    } catch (e: any) {
+      res.status(400).json({ message: e.message || "Invalid data" });
+    }
+  });
+
+  // ========== Enhanced user stats endpoint ==========
+
+  app.get("/api/users/:userId/stats", async (req: Request, res: Response) => {
+    const stats = await storage.getUserStats(req.params.userId);
+    if (!stats) {
+      return res.status(404).json({ message: "Stats not found" });
+    }
+    let privacy = null;
+    if (req.session.userId !== req.params.userId) {
+      privacy = await storage.getStatPrivacy(req.params.userId);
+    }
+    res.json({ stats, privacy });
   });
 
   const httpServer = createServer(app);

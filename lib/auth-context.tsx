@@ -9,6 +9,16 @@ interface UserStats {
   winRate: number;
   roi: number;
   streak: number;
+  longestWinStreak: number;
+  netPnlCents: number;
+  profitabilityPercent: number;
+  avgOdds: number;
+  avgStakeCents: number;
+  consistencyScore: number;
+  totalBets: number;
+  betsPerWeek: number;
+  pnlHistory: { date: string; pnl: number }[];
+  weeklyPnl: { week: string; pnl: number }[];
 }
 
 interface User {
