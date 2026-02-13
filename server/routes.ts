@@ -56,8 +56,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       cookie: {
         maxAge: 30 * 24 * 60 * 60 * 1000,
         httpOnly: true,
-        secure: false,
-        sameSite: "lax",
+        secure: true,
+        sameSite: process.env.NODE_ENV === "production" ? "lax" : "none",
       },
     })
   );
